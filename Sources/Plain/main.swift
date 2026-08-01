@@ -2,7 +2,6 @@ import AppKit
 import Carbon.HIToolbox
 
 private enum DefaultsKey {
-    static let note = "note"
     static let autoSize = "autoSize"
     static let fixedFrame = "fixedFrame"
     static let fontSize = "fontSize"
@@ -64,7 +63,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextViewDelegate {
     private var showItem: NSMenuItem!
     private var hotKey: EventHotKeyRef?
     private var hotKeyHandler: EventHandlerRef?
-    private var pendingSave: DispatchWorkItem?
     private let padding: CGFloat = 18
     private let defaultFontSize: CGFloat = 16
     private let fontSizeRange: ClosedRange<CGFloat> = 10...36
@@ -79,10 +77,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextViewDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-
-    func applicationWillTerminate(_ notification: Notification) {
-        flushNote()
-    }
 
     private func buildPanel() {
         let fixedFrame = savedFixedFrame()
@@ -190,7 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextViewDelegate {
         }
 
         let menu = NSMenu(title: "Plain")
-        showItem = NSMenuItem(title: "Show Plain", action: #selector(showFromMenu), keyEquivalent: " ")
+        showItem = NSMenuItem(title: "Show Plain", action: #selector(showPanel), keyEquivalent: " ")
         showItem.target = self
         showItem.keyEquivalentModifierMask = [.option]
         menu.addItem(showItem)
@@ -264,10 +258,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextViewDelegate {
         applySizingMode(animated: true)
     }
 
-    @objc private func showFromMenu() {
-        showPanel()
-    }
-
     @objc private func closeWindow() {
         panel.performClose(nil)
     }
@@ -285,7 +275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextViewDelegate {
     }
 
     func textDidChange(_ notification: Notification) {
-        scheduleNoteSave()
+        saveNote()
         if isAutoSize { resizeToFit(animated: false) }
     }
 
@@ -295,45 +285,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextViewDelegate {
     }
 
     private func loadNote() -> String {
-        let url = noteURL
-        if let note = try? String(contentsOf: url, encoding: .utf8) { return note }
-
-        // One-time migration from versions that stored the note in UserDefaults.
-        let legacyNote = UserDefaults.standard.string(forKey: DefaultsKey.note) ?? ""
-        if Self.persistNote(legacyNote, to: url) {
-            UserDefaults.standard.removeObject(forKey: DefaultsKey.note)
-        }
-        return legacyNote
+        (try? String(contentsOf: noteURL, encoding: .utf8)) ?? ""
     }
 
-    private func scheduleNoteSave() {
-        pendingSave?.cancel()
+    private func saveNote() {
         let note = textView.string
         let url = noteURL
-        let work = DispatchWorkItem {
-            _ = Self.persistNote(note, to: url)
-        }
-        pendingSave = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
-    }
-
-    private func flushNote() {
-        pendingSave?.cancel()
-        pendingSave = nil
-        let note = textView.string
-        let url = noteURL
-        _ = Self.persistNote(note, to: url)
-    }
-
-    @discardableResult
-    nonisolated private static func persistNote(_ note: String, to url: URL) -> Bool {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try note.write(to: url, atomically: true, encoding: .utf8)
-            return true
         } catch {
             NSLog("Plain could not save the note: %@", error.localizedDescription)
-            return false
         }
     }
 
@@ -423,7 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextViewDelegate {
         }
     }
 
-    private func showPanel() {
+    @objc private func showPanel() {
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(textView)
